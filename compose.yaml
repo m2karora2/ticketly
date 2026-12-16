@@ -34,6 +34,7 @@ services:
       ConnectionStrings__Default: Host=postgres;Port=5432;Database=${POSTGRES_DB};Username=${POSTGRES_USER};Password=${POSTGRES_PASSWORD}
       Auth__Authority: http://keycloak:8080/realms/ticketly
       Auth__Audience: ticketly-api
+      Database__MigrateOnStartup: "true"
     depends_on:
       postgres:
         condition: service_healthy

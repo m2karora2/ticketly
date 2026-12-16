@@ -204,6 +204,13 @@ app.MapPost("/tickets/{id:guid}/comments", async (
 .Produces(StatusCodes.Status404NotFound)
 .Produces(StatusCodes.Status403Forbidden);
 
+if (app.Configuration.GetValue<bool>("Database:MigrateOnStartup"))
+{
+    using var scope = app.Services.CreateScope();
+    var db = scope.ServiceProvider.GetRequiredService<TicketlyDbContext>();
+    await db.Database.MigrateAsync();
+}
+
 app.Run();
 
 
