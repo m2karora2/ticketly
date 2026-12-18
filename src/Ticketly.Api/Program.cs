@@ -8,6 +8,8 @@ using Ticketly.Api.Domain;
 using Ticketly.Api.Tickets;
 using System.Text.Json;
 using Ticketly.Api.Auth;
+using Confluent.Kafka;
+using Ticketly.Api.Events;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -61,6 +63,16 @@ builder.Services
     });
 builder.Services.AddAuthorizationBuilder()
     .AddPolicy("Staff", policy => policy.RequireRole("support", "admin"));
+
+builder.Services.AddSingleton<IProducer<string, string>>(_ =>
+    new ProducerBuilder<string, string>(new ProducerConfig
+    {
+        BootstrapServers = builder.Configuration["Kafka:BootstrapServers"],
+        Acks = Acks.All,
+        EnableIdempotence = true,
+        MessageTimeoutMs = 5000
+    }).Build());
+builder.Services.AddSingleton<IEventPublisher, KafkaEventPublisher>();
 //END
 
 //Map Requests
@@ -87,7 +99,7 @@ app.MapHealthChecks("/health");
 
 app.MapGet("/", () => "Ticketly API");
 
-app.MapPost("/tickets", async (CreateTicketRequest request, TicketlyDbContext db, ClaimsPrincipal user) =>
+app.MapPost("/tickets", async (CreateTicketRequest request, TicketlyDbContext db, ClaimsPrincipal user, IEventPublisher publisher, ILogger<Program> logger) =>
 {
     var ticket = new Ticket
     {
@@ -99,6 +111,17 @@ app.MapPost("/tickets", async (CreateTicketRequest request, TicketlyDbContext db
 
     db.Tickets.Add(ticket);
     await db.SaveChangesAsync();
+
+    try
+    {
+        await publisher.PublishAsync("ticket-created", ticket.Id.ToString(),
+            new TicketCreated(ticket.Id, ticket.CustomerId, ticket.Title,
+                ticket.Priority.ToString(), ticket.CreatedAt));
+    }
+    catch (Exception ex)
+    {
+        logger.LogError(ex, "Could not publish TicketCreated for {TicketId}", ticket.Id);
+    }
 
     return Results.Created($"/tickets/{ticket.Id}", ticket.ToResponse());
 }).Produces<TicketResponse>(StatusCodes.Status201Created).RequireAuthorization();
