@@ -3,6 +3,7 @@ using System.Net.Http.Json;
 using System.Text.Json.Nodes;
 using Microsoft.AspNetCore.Http;
 using Ticketly.Api.Domain;
+using Ticketly.Api.Events;
 using Ticketly.Api.Tickets;
 
 namespace Ticketly.Api.Tests;
@@ -274,6 +275,20 @@ public class TicketEndpointTests(ApiFactory factory) : IClassFixture<ApiFactory>
         Assert.Single(asAlice!["comments"]!.AsArray());
         Assert.False(asAlice["comments"]![0]!["isInternal"]!.GetValue<bool>());
         Assert.Equal(2, asBob!["comments"]!.AsArray().Count);
+    }
+
+    [Fact]
+    public async Task Create_ticket_publishes_TicketCreated_eventAsync()
+    {
+        var ticketId = await CreateTicketForAsync(_client);
+
+        var published = Assert.Single(factory.Events.Published, p => p.Key == ticketId.ToString());
+
+        Assert.Equal("ticket-created", published.Topic);
+        var evt = Assert.IsType<TicketCreated>(published.Message);
+        Assert.Equal(ticketId, evt.TicketId);
+        Assert.Equal("alice", evt.CustomerId);
+        Assert.Equal("Test ticket", evt.Title);
     }
 
 }

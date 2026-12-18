@@ -35,11 +35,39 @@ services:
       Auth__Authority: http://keycloak:8080/realms/ticketly
       Auth__Audience: ticketly-api
       Database__MigrateOnStartup: "true"
+      Kafka__BootstrapServers: redpanda:9092
     depends_on:
       postgres:
         condition: service_healthy
       keycloak:
         condition: service_started
+
+  redpanda:
+    image: docker.redpanda.com/redpandadata/redpanda:v25.3.11
+    command:
+      - redpanda
+      - start
+      - --kafka-addr internal://0.0.0.0:9092,external://0.0.0.0:19092
+      - --advertise-kafka-addr internal://redpanda:9092,external://localhost:19092
+      - --mode dev-container
+      - --smp 1
+      - --memory 1G
+    ports:
+      - "19092:19092"
+
+  console:
+    image: docker.redpanda.com/redpandadata/console:v3.7.3
+    entrypoint: /bin/sh
+    command: -c 'echo "$$CONSOLE_CONFIG_FILE" > /tmp/config.yml; /app/console'
+    environment:
+      CONFIG_FILEPATH: /tmp/config.yml
+      CONSOLE_CONFIG_FILE: |
+        kafka:
+          brokers: ["redpanda:9092"]
+    ports:
+      - "8085:8080"
+    depends_on:
+      - redpanda
 
 volumes:
   pgdata:

@@ -6,13 +6,16 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Testcontainers.PostgreSql;
 using Ticketly.Api.Data;
+using Ticketly.Api.Events;
 
 namespace Ticketly.Api.Tests;
 
 public class ApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
 {
-    private readonly PostgreSqlContainer _postgres = 
+    private readonly PostgreSqlContainer _postgres =
     new PostgreSqlBuilder("pgvector/pgvector:pg17").Build();
+
+    public FakeEventPublisher Events { get; } = new();
 
     async Task IAsyncLifetime.InitializeAsync()
     {
@@ -30,6 +33,7 @@ public class ApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
         {
             services.AddAuthentication(TestAuthHandler.Scheme)
                 .AddScheme<AuthenticationSchemeOptions, TestAuthHandler>(TestAuthHandler.Scheme, _ => { });
+            services.AddSingleton<IEventPublisher>(Events);
         });
     }
 
