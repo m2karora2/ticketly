@@ -69,5 +69,12 @@ services:
     depends_on:
       - redpanda
 
+  worker:
+    build: ./src/Ticketly.Worker
+    environment:
+      Kafka__BootstrapServers: redpanda:9092
+    depends_on:
+      - redpanda
+
 volumes:
   pgdata:
