@@ -2,6 +2,7 @@ using System;
 using System.Text;
 using System.Text.Json;
 using Confluent.Kafka;
+using Npgsql;
 
 namespace Ticketly.Worker;
 
@@ -29,6 +30,13 @@ public class TicketCreatedConsumer(IConfiguration config, ILogger<TicketCreatedC
 
         using var consumer = new ConsumerBuilder<string, string>(consumerConfig).Build();
         using var dlqProducer = new ProducerBuilder<string, string>(new ProducerConfig { BootstrapServers = config["Kafka:BootstrapServers"] }).Build();
+        using var db = new NpgsqlConnection(config.GetConnectionString("Default"));
+        db.Open();
+        using (var init = new NpgsqlCommand(
+            "CREATE TABLE IF NOT EXISTS processed_events (event_id uuid PRIMARY KEY, processed_at timestamptz NOT NULL DEFAULT now())", db))
+        {
+            init.ExecuteNonQuery();
+        }
         consumer.Subscribe(config["Kafka:Topic"]);
         try
         {
@@ -46,17 +54,30 @@ public class TicketCreatedConsumer(IConfiguration config, ILogger<TicketCreatedC
                     consumer.Commit(result);
                     continue;
                 }
-                //bool handled = false;
+                if (message is null)
+                {
+                    SendToDlq(dlqProducer, result, "empty message");
+                    consumer.Commit(result);
+                    continue;
+                }
+
                 for (var attempt = 1; attempt <= 3; attempt++)
                 {
                     try
                     {
-                        logger.LogInformation("New ticket {TicketId} from {CustomerId}: {Title}", message?.TicketId, message?.CustomerId, message?.Title);
+                        using var tx = db.BeginTransaction();
+                        if (!TryClaim(db, tx, message.TicketId))
+                        {
+                            logger.LogInformation("Ticket {TicketId} already processed, skipping", message.TicketId);
+                            break;
+                        }
+                        logger.LogInformation("New ticket {TicketId} from {CustomerId}: {Title}", message.TicketId, message.CustomerId, message.Title);
+                        tx.Commit();
                         break;
                     }
                     catch (Exception ex)
                     {
-                        logger.LogWarning(ex, "Attempt {Attempt} failed for ticket {TicketId}", attempt, message?.TicketId);
+                        logger.LogWarning(ex, "Attempt {Attempt} failed for ticket {TicketId}", attempt, message.TicketId);
                         if (attempt < 3)
                         {
                             Thread.Sleep(1000 * attempt);
@@ -84,5 +105,13 @@ public class TicketCreatedConsumer(IConfiguration config, ILogger<TicketCreatedC
             Value = result.Message.Value,
             Headers = headers
         }).GetAwaiter().GetResult();
+    }
+
+    private static bool TryClaim(NpgsqlConnection db, NpgsqlTransaction tx, Guid eventId)
+    {
+        using var cmd = new NpgsqlCommand(
+            "INSERT INTO processed_events (event_id) VALUES (@id) ON CONFLICT DO NOTHING", db, tx);
+        cmd.Parameters.AddWithValue("id", eventId);
+        return cmd.ExecuteNonQuery() == 1;
     }
 }
