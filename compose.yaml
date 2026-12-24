@@ -73,8 +73,12 @@ services:
     build: ./src/Ticketly.Worker
     environment:
       Kafka__BootstrapServers: redpanda:9092
+      ConnectionStrings__Default: Host=postgres;Port=5432;Database=${POSTGRES_DB};Username=${POSTGRES_USER};Password=${POSTGRES_PASSWORD}
     depends_on:
-      - redpanda
+      postgres:
+        condition: service_healthy
+      redpanda:
+        condition: service_started
 
 volumes:
   pgdata:
