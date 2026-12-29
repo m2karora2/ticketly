@@ -4,11 +4,11 @@ namespace Ticketly.Api.Tests;
 
 public class FakeEventPublisher : IEventPublisher
 {
-    public List<(string Topic, string Key, object Message)> Published { get; } = [];
+    public List<(string Topic, string Key, string Payload)> Published { get; } = [];
 
-    public Task PublishAsync<T>(string topic, string key, T message, CancellationToken ct = default)
+    public Task PublishAsync(string topic, string key, string payload, CancellationToken ct = default)
     {
-        lock (Published) Published.Add((topic, key, message!));
+        lock (Published) Published.Add((topic, key, payload));
         return Task.CompletedTask;
     }
 }

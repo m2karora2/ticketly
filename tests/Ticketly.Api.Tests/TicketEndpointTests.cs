@@ -1,10 +1,14 @@
 using System.Net;
 using System.Net.Http.Json;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.DependencyInjection;
+using Ticketly.Api.Data;
 using Ticketly.Api.Domain;
 using Ticketly.Api.Events;
 using Ticketly.Api.Tickets;
+using Microsoft.EntityFrameworkCore;
 
 namespace Ticketly.Api.Tests;
 
@@ -277,18 +281,41 @@ public class TicketEndpointTests(ApiFactory factory) : IClassFixture<ApiFactory>
         Assert.Equal(2, asBob!["comments"]!.AsArray().Count);
     }
 
+
     [Fact]
-    public async Task Create_ticket_publishes_TicketCreated_eventAsync()
+    public async Task Create_ticket_saves_an_outbox_message_with_the_ticket()
     {
         var ticketId = await CreateTicketForAsync(_client);
 
-        var published = Assert.Single(factory.Events.Published, p => p.Key == ticketId.ToString());
+        using var scope = factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<TicketlyDbContext>();
+        var row = await db.OutboxMessages.SingleAsync(o => o.Key == ticketId.ToString());
 
-        Assert.Equal("ticket-created", published.Topic);
-        var evt = Assert.IsType<TicketCreated>(published.Message);
+        Assert.Equal("ticket-created", row.Topic);
+        Assert.Null(row.PublishedAt);
+        var evt = JsonSerializer.Deserialize<TicketCreated>(row.Payload, new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
         Assert.Equal(ticketId, evt.TicketId);
         Assert.Equal("alice", evt.CustomerId);
         Assert.Equal("Test ticket", evt.Title);
+    }
+
+    [Fact]
+    public async Task Outbox_processor_publishes_pending_messages_exactly_once()
+    {
+        var ticketId = await CreateTicketForAsync(_client);
+
+        await factory.DrainOutboxAsync();
+
+        var published = Assert.Single(factory.Events.Published, p => p.Key == ticketId.ToString());
+        Assert.Equal("ticket-created", published.Topic);
+
+        using var scope = factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<TicketlyDbContext>();
+        var row = await db.OutboxMessages.SingleAsync(o => o.Key == ticketId.ToString());
+        Assert.NotNull(row.PublishedAt);
+
+        await factory.DrainOutboxAsync();   // a second run must not send it again
+        Assert.Single(factory.Events.Published, p => p.Key == ticketId.ToString());
     }
 
 }

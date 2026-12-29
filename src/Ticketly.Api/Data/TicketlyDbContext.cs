@@ -1,6 +1,7 @@
 // src/Ticketly.Api/Data/TicketlyDbContext.cs
 using Microsoft.EntityFrameworkCore;
 using Ticketly.Api.Domain;
+using Ticketly.Api.Outbox;
 
 namespace Ticketly.Api.Data;
 
@@ -8,6 +9,7 @@ public class TicketlyDbContext(DbContextOptions<TicketlyDbContext> options) : Db
 {
     public DbSet<Ticket> Tickets => Set<Ticket>();
     public DbSet<Comment> Comments => Set<Comment>();
+    public DbSet<OutboxMessage> OutboxMessages => Set<OutboxMessage>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -52,6 +54,17 @@ public class TicketlyDbContext(DbContextOptions<TicketlyDbContext> options) : Db
 
             // Comments on a ticket, in order (also covers the FK lookup)
             e.HasIndex(c => new { c.TicketId, c.CreatedAt });
+        });
+
+        modelBuilder.Entity<OutboxMessage>(e =>
+        {
+            e.HasKey(o => o.Id);
+            e.Property(o => o.Topic).IsRequired().HasMaxLength(200);
+            e.Property(o => o.Key).IsRequired().HasMaxLength(200);
+            e.Property(o => o.Payload).IsRequired();
+
+            // The publisher only reads unpublished rows, so index only those
+            e.HasIndex(o => o.CreatedAt).HasFilter("\"PublishedAt\" IS NULL");
         });
     }
 }
