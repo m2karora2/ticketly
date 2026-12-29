@@ -10,6 +10,7 @@ using System.Text.Json;
 using Ticketly.Api.Auth;
 using Confluent.Kafka;
 using Ticketly.Api.Events;
+using Ticketly.Api.Outbox;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -73,6 +74,9 @@ builder.Services.AddSingleton<IProducer<string, string>>(_ =>
         MessageTimeoutMs = 5000
     }).Build());
 builder.Services.AddSingleton<IEventPublisher, KafkaEventPublisher>();
+builder.Services.AddScoped<OutboxProcessor>();
+if (builder.Configuration.GetValue("Outbox:Enabled", true))
+    builder.Services.AddHostedService<OutboxPublisherService>();
 //END
 
 //Map Requests
@@ -99,7 +103,7 @@ app.MapHealthChecks("/health");
 
 app.MapGet("/", () => "Ticketly API");
 
-app.MapPost("/tickets", async (CreateTicketRequest request, TicketlyDbContext db, ClaimsPrincipal user, IEventPublisher publisher, ILogger<Program> logger) =>
+app.MapPost("/tickets", async (CreateTicketRequest request, TicketlyDbContext db, ClaimsPrincipal user) =>
 {
     var ticket = new Ticket
     {
@@ -110,18 +114,11 @@ app.MapPost("/tickets", async (CreateTicketRequest request, TicketlyDbContext db
     };
 
     db.Tickets.Add(ticket);
+    // Same SaveChanges = same transaction: the ticket and its event are saved together or not at all
+    db.OutboxMessages.Add(OutboxMessage.Create("ticket-created", ticket.Id.ToString(),
+        new TicketCreated(ticket.Id, ticket.CustomerId, ticket.Title,
+            ticket.Priority.ToString(), ticket.CreatedAt)));
     await db.SaveChangesAsync();
-
-    try
-    {
-        await publisher.PublishAsync("ticket-created", ticket.Id.ToString(),
-            new TicketCreated(ticket.Id, ticket.CustomerId, ticket.Title,
-                ticket.Priority.ToString(), ticket.CreatedAt));
-    }
-    catch (Exception ex)
-    {
-        logger.LogError(ex, "Could not publish TicketCreated for {TicketId}", ticket.Id);
-    }
 
     return Results.Created($"/tickets/{ticket.Id}", ticket.ToResponse());
 }).Produces<TicketResponse>(StatusCodes.Status201Created).RequireAuthorization();

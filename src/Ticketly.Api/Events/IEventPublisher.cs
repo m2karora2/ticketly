@@ -2,5 +2,5 @@ namespace Ticketly.Api.Events;
 
 public interface IEventPublisher
 {
-    Task PublishAsync<T>(string topic, string key, T message, CancellationToken ct = default);
+    Task PublishAsync(string topic, string key, string payload, CancellationToken ct = default);
 }
